@@ -3,11 +3,11 @@
     "misari": {
       "flake": false,
       "locked": {
-        "lastModified": 1795336144,
-        "narHash": "sha256-z2U3Bk6vumY7WxV0xp20dqELEpHsom4urTCbko0P7ks=",
+        "lastModified": 1796136060,
+        "narHash": "sha256-5zmU9OUd4iqPUhNfDtrkeYAd9mzHKt6UbeR+MaFclfg=",
         "owner": "mengdehong",
         "repo": "Misari",
-        "rev": "dca3c3e8cb886f2d64a1e8dba4c3693da9f8a699",
+        "rev": "d24b20ba97288f292a9f59d4993c3fab956738dc",
         "type": "github"
       },
       "original": {
@@ -18,11 +18,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1795249095,
-        "narHash": "sha256-8JDgyVvWUZg5m9hNlL8Ge9aT647ng3Ukc8NPMiKNTPQ=",
+        "lastModified": 1796739320,
+        "narHash": "sha256-rBwpUr767wnbGsb/7X+EfDzkbY//HPduw1gSK2M5jGI=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "93a9ed0a866099a230ed5146a5bb7d16fd5c9b14",
+        "rev": "9215894a320ddc5c43b6bae70a5aee66b7fe061a",
         "type": "github"
       },
       "original": {
@@ -35,7 +35,28 @@
     "root": {
       "inputs": {
         "misari": "misari",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "rust-overlay": "rust-overlay"
+      }
+    },
+    "rust-overlay": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796826847,
+        "narHash": "sha256-YDaJSc5ZB3oIet8ib5qS0VUgVzPXY9R96CQ+pA+VtP0=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "0e754f122e4ba67a11066ca5e6c469e421a083cc",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
       }
     }
   },

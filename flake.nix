@@ -3,6 +3,12 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # The UI moved to gpui-pre in 0.3.0, which needs Rust >= 1.100
+    # (std::mem::DropGuard). nixpkgs-unstable still ships 1.99.1.
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # Misari 仓库本身不含 flake.nix，这里只取源码树。
     misari = {
       url = "github:mengdehong/Misari";
@@ -16,6 +22,7 @@
     {
       self,
       nixpkgs,
+      rust-overlay,
       misari,
     }:
     let
@@ -23,7 +30,9 @@
 
       systems = [ "x86_64-linux" ];
       forAllSystems = lib.genAttrs systems;
-      nixpkgsFor = forAllSystems (system: nixpkgs.legacyPackages.${system});
+      nixpkgsFor = forAllSystems (
+        system: import nixpkgs { inherit system; overlays = [ (import rust-overlay) ]; }
+      );
 
       wallpaperd-package =
         {
@@ -46,6 +55,9 @@
           libpulseaudio,
           mpv,
           shaderc,
+          libva,
+          fontconfig,
+          gst_all_1,
           cef ? null,
           withUi ? true,
           withWeb ? false,
@@ -58,8 +70,15 @@
             version = "0.13.0";
             hash = "sha256-JexMdH27miXhYVGci5jpv3i6xb4AQC58VLqMHhq3ikE=";
           };
-          # EGL/GLES and libmpv are opened with dlopen(), so they must stay on the
-          # runtime search path rather than only in the link closure.
+          # EGL/GLES, libmpv, shaderc and the VA/DMA-BUF GStreamer stack are
+          # opened with dlopen(), so they must stay on the runtime search path
+          # rather than only in the link closure.
+          gstPlugins = with gst_all_1; [
+            gstreamer
+            gst-plugins-base
+            gst-plugins-good
+            gst-plugins-bad
+          ];
           runtimeLibs = [
             mpv
             libpulseaudio
@@ -69,8 +88,12 @@
             libxkbcommon
             vulkan-loader
             shaderc.lib
-            stdenv.cc.cc.lib
-          ];
+            libva
+            fontconfig
+          ]
+          ++ gstPlugins
+          ++ [ stdenv.cc.cc.lib ];
+          gstPluginPath = lib.makeSearchPath "lib/gstreamer-1.0" gstPlugins;
           runtimeLibraryPath =
             lib.makeLibraryPath runtimeLibs
             + lib.optionalString (withUi || withWeb) ":$out/lib/wallpaperd"
@@ -117,11 +140,11 @@
             libpulseaudio
             mpv
             shaderc.lib
+            fontconfig
           ]
           ++ lib.optional withWeb cef;
 
           env = {
-            SHADERC_LIB_DIR = "${shaderc.lib}/lib";
             # cargoSetupHook defaults to system AWS-LC, but this build uses
             # the vendored source to avoid an ABI/version pairing.
             AWS_LC_SYS_USE_SYSTEM = "0";
@@ -134,6 +157,7 @@
             export XDG_RUNTIME_DIR="$(mktemp -d)"
             steamLibDir=$(find "''${CARGO_TARGET_DIR:-target}" -name libsteam_api.so -printf '%h\n' 2>/dev/null | head -n1)
             export LD_LIBRARY_PATH="${shaderc.lib}/lib''${steamLibDir:+:$steamLibDir}''${CARGO_TARGET_DIR:+:$CARGO_TARGET_DIR/release}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            export GST_PLUGIN_SYSTEM_PATH_1_0="${gstPluginPath}"
 
             # dbus's /etc/dbus-1/session.conf is an empty stub in the Nix sandbox;
             # point dbus-run-session at the real session config it installs.
@@ -191,8 +215,13 @@
               $out/share/licenses/wallpaperd/LICENSE.lucide
           ''
           + ''
-            wrapProgram $out/bin/wallpaperd \
-              --prefix LD_LIBRARY_PATH : ${runtimeLibraryPath}
+            # `wallpaperd ui` execs the sibling wallpaperd-ui binary, so both
+            # need the dlopen search paths when launched directly.
+            for binary in $out/bin/wallpaperd${lib.optionalString withUi " $out/bin/wallpaperd-ui"}; do
+              wrapProgram "$binary" \
+                --prefix LD_LIBRARY_PATH : ${runtimeLibraryPath} \
+                --set GST_PLUGIN_SYSTEM_PATH_1_0 ${gstPluginPath}
+            done
           '';
 
           meta = {
@@ -209,7 +238,12 @@
         system:
         let
           pkgs = nixpkgsFor.${system};
-          wallpaperd = pkgs.callPackage wallpaperd-package { };
+          rustToolchain = pkgs.rust-bin.stable.latest.default;
+          rustPlatform = pkgs.makeRustPlatform {
+            cargo = rustToolchain;
+            rustc = rustToolchain;
+          };
+          wallpaperd = pkgs.callPackage wallpaperd-package { inherit rustPlatform; };
           # The CEF runtime pinned by wallpaperd's Cargo.lock. CEF releases are
           # only fetched for Web wallpapers, so keep this out of the default build.
           cef-source =
@@ -261,6 +295,7 @@
           inherit wallpaperd;
           default = wallpaperd;
           wallpaperd-web = pkgs.callPackage wallpaperd-package {
+            inherit rustPlatform;
             withWeb = true;
             cef = cef;
           };
@@ -271,22 +306,26 @@
         system:
         let
           pkgs = nixpkgsFor.${system};
+          devGstPlugins = with pkgs.gst_all_1; [
+            gstreamer
+            gst-plugins-base
+            gst-plugins-good
+            gst-plugins-bad
+          ];
+          rustToolchain = pkgs.rust-bin.stable.latest.default;
         in
         {
           default = pkgs.mkShell {
-            packages = with pkgs; [
-              cargo
-              rustc
-              clippy
-              rustfmt
-              rust-analyzer
-              just
-              pkg-config
-              cmake
-              ninja
-              perl
-              python3
-              dbus
+            packages = [
+              rustToolchain
+              pkgs.just
+              pkgs.pkg-config
+              pkgs.cmake
+              pkgs.ninja
+              pkgs.perl
+              pkgs.python3
+              pkgs.dbus
+              pkgs.rust-analyzer
             ];
             buildInputs = [
               pkgs.wayland
@@ -297,19 +336,29 @@
               pkgs.libpulseaudio
               pkgs.mpv
               pkgs.shaderc.lib
-            ];
+              pkgs.libva
+              pkgs.fontconfig
+            ]
+            ++ devGstPlugins;
+            # Mirror the wrapped package: the VA/DMA-BUF and shaderc paths are
+            # dlopen()ed, so they need runtime search paths here as well.
             env = {
-              SHADERC_LIB_DIR = "${pkgs.shaderc.lib}/lib";
-              LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
-                pkgs.mpv
-                pkgs.libpulseaudio
-                pkgs.libGL
-                pkgs.mesa
-                pkgs.wayland
-                pkgs.libxkbcommon
-                pkgs.vulkan-loader
-                pkgs.shaderc.lib
-              ];
+              LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (
+                [
+                  pkgs.mpv
+                  pkgs.libpulseaudio
+                  pkgs.libGL
+                  pkgs.mesa
+                  pkgs.wayland
+                  pkgs.libxkbcommon
+                  pkgs.vulkan-loader
+                  pkgs.shaderc.lib
+                  pkgs.libva
+                  pkgs.fontconfig
+                ]
+                ++ devGstPlugins
+              );
+              GST_PLUGIN_SYSTEM_PATH_1_0 = pkgs.lib.makeSearchPath "lib/gstreamer-1.0" devGstPlugins;
             };
           };
         }
